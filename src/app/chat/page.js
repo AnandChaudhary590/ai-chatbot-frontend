@@ -18,18 +18,17 @@ export default function ChatPage() {
   const [loading, setLoading] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const API_URL = "http://localhost:5000/api";
+ const API_URL = "https://ai-chatbot-backend-yzls.onrender.com/api";
 
   // Socket.io Connection
   useEffect(() => {
     const token = localStorage.getItem("token");
 
     if (!token) return;
-
-    const newSocket = io("http://localhost:5000", {
-      auth: { token },
-      transports: ["websocket"],
-    });
+const newSocket = io("https://ai-chatbot-backend-yzls.onrender.com", {
+  auth: { token },
+  transports: ["websocket"],
+});
 
     newSocket.on("connect", () => {
       console.log("Socket connected:", newSocket.id);
