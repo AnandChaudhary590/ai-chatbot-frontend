@@ -25,7 +25,7 @@ export default function ChatPage() {
   }
 };
 
-  const API_URL = "http://localhost:5000/api";
+  const API_URL = "https://ai-chatbot-backend-yzls.onrender.com/api";
 
   useEffect(() => {
     const token = localStorage.getItem("token");
