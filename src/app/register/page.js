@@ -28,7 +28,7 @@ export default function RegisterPage() {
       setLoading(true);
 
       const response = await fetch(
-       "https://ai-chatbot-backend-yzls.onrender.com/api/auth/register",
+       "http://localhost:5000/api/auth/register",
         {
           method: "POST",
           headers: {

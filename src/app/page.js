@@ -21,7 +21,7 @@ export default function LoginPage() {
       setLoading(true);
 
       const response = await fetch(
-        "https://ai-chatbot-backend-yzls.onrender.com/api/auth/login",
+        "http://localhost:5000/api/auth/login",
         {
           method: "POST",
           headers: {

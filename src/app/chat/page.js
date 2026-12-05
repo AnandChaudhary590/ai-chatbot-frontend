@@ -1,5 +1,6 @@
-
 "use client";
+
+import { io } from "socket.io-client";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { useEffect, useState } from "react";
@@ -13,20 +14,104 @@ export default function ChatPage() {
   const [activeChat, setActiveChat] = useState(null);
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState([]);
+  const [socket, setSocket] = useState(null);
   const [loading, setLoading] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
+  const API_URL = "http://localhost:5000/api";
+
+  // Socket.io Connection
+  useEffect(() => {
+    const token = localStorage.getItem("token");
+
+    if (!token) return;
+
+    const newSocket = io("http://localhost:5000", {
+      auth: { token },
+      transports: ["websocket"],
+    });
+
+    newSocket.on("connect", () => {
+      console.log("Socket connected:", newSocket.id);
+    });
+
+    newSocket.on("connect_error", (error) => {
+      console.error("Socket connection error:", error.message);
+    });
+
+    setSocket(newSocket);
+
+    return () => {
+      newSocket.disconnect();
+    };
+  }, []);
+
+  // Join selected chat room
+  useEffect(() => {
+    if (!socket || !activeChat) return;
+
+    socket.emit("join-chat", activeChat, (response) => {
+      if (response.success) {
+        console.log("Joined chat room:", activeChat);
+      } else {
+        console.error("Join chat error:", response.message);
+      }
+    });
+
+    return () => {
+      socket.emit("leave-chat", activeChat);
+    };
+  }, [socket, activeChat]);
+
+  // Listen for new messages
+  useEffect(() => {
+    if (!socket) return;
+
+    const handleNewMessage = (data) => {
+      if (data.chatId !== activeChat) return;
+      setMessages(data.messages);
+    };
+
+    socket.on("new-message", handleNewMessage);
+
+    return () => {
+      socket.off("new-message", handleNewMessage);
+    };
+  }, [socket, activeChat]);
+
+  // Listen for deleted chats
+  useEffect(() => {
+    if (!socket) return;
+
+    const handleChatDeleted = (data) => {
+      setChats((prevChats) =>
+        prevChats.filter((chat) => chat._id !== data.chatId)
+      );
+
+      if (activeChat === data.chatId) {
+        setActiveChat(null);
+        setMessages([]);
+      }
+    };
+
+    socket.on("chat-deleted", handleChatDeleted);
+
+    return () => {
+      socket.off("chat-deleted", handleChatDeleted);
+    };
+  }, [socket, activeChat]);
+
+  // Copy Message
   const copyMessage = async (content) => {
-  try {
-    await navigator.clipboard.writeText(content);
-    alert("Message copied successfully!");
-  } catch (error) {
-    alert("Unable to copy message.");
-  }
-};
+    try {
+      await navigator.clipboard.writeText(content);
+      alert("Message copied successfully!");
+    } catch (error) {
+      alert("Unable to copy message.");
+    }
+  };
 
-  const API_URL = "https://ai-chatbot-backend-yzls.onrender.com/api";
-
+  // Authentication and Initial Data
   useEffect(() => {
     const token = localStorage.getItem("token");
     const savedUser = localStorage.getItem("user");
@@ -43,6 +128,7 @@ export default function ChatPage() {
     fetchChats(token);
   }, []);
 
+  // Fetch Chats
   const fetchChats = async (token) => {
     try {
       const response = await fetch(`${API_URL}/chats`, {
@@ -61,6 +147,7 @@ export default function ChatPage() {
     }
   };
 
+  // Create New Chat
   const createNewChat = async () => {
     try {
       const token = localStorage.getItem("token");
@@ -91,6 +178,7 @@ export default function ChatPage() {
     }
   };
 
+  // Open Existing Chat
   const openChat = async (chatId) => {
     try {
       const token = localStorage.getItem("token");
@@ -116,6 +204,7 @@ export default function ChatPage() {
     }
   };
 
+  // Send Message
   const sendMessage = async (e) => {
     e.preventDefault();
 
@@ -148,6 +237,7 @@ export default function ChatPage() {
     const currentMessage = message.trim();
 
     setMessage("");
+
     setMessages((previous) => [
       ...previous,
       { role: "user", content: currentMessage },
@@ -180,6 +270,7 @@ export default function ChatPage() {
       fetchChats(token);
     } catch (error) {
       alert(error.message || "Something went wrong");
+
       setMessages((previous) =>
         previous.filter(
           (item, index) =>
@@ -191,58 +282,60 @@ export default function ChatPage() {
     }
   };
 
+  // Regenerate AI Response
   const regenerateResponse = async () => {
-  if (loading || !activeChat || messages.length < 2) return;
+    if (loading || !activeChat || messages.length < 2) return;
 
-  const lastAssistantIndex = messages.length - 1;
+    const lastAssistantIndex = messages.length - 1;
 
-  if (messages[lastAssistantIndex].role !== "assistant") return;
+    if (messages[lastAssistantIndex].role !== "assistant") return;
 
-  const previousMessages = messages.slice(0, -1);
-  const lastUserMessage = [...previousMessages]
-    .reverse()
-    .find((item) => item.role === "user");
+    const previousMessages = messages.slice(0, -1);
 
-  if (!lastUserMessage) return;
+    const lastUserMessage = [...previousMessages]
+      .reverse()
+      .find((item) => item.role === "user");
 
-  try {
-    setLoading(true);
+    if (!lastUserMessage) return;
 
-    setMessages(previousMessages);
+    try {
+      setLoading(true);
+      setMessages(previousMessages);
 
-    const token = localStorage.getItem("token");
+      const token = localStorage.getItem("token");
 
-    const response = await fetch(
-      `${API_URL}/chats/${activeChat}/messages`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-  message: lastUserMessage.content,
-  regenerate: true,
-}),
+      const response = await fetch(
+        `${API_URL}/chats/${activeChat}/messages`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            message: lastUserMessage.content,
+            regenerate: true,
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Could not regenerate response");
       }
-    );
 
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(data.message || "Could not regenerate response");
+      setMessages(data.chat.messages || []);
+      fetchChats(token);
+    } catch (error) {
+      alert(error.message || "Something went wrong");
+      await openChat(activeChat);
+    } finally {
+      setLoading(false);
     }
+  };
 
-    setMessages(data.chat.messages || []);
-    fetchChats(token);
-  } catch (error) {
-    alert(error.message || "Something went wrong");
-    await openChat(activeChat);
-  } finally {
-    setLoading(false);
-  }
-};
-
+  // Delete Chat
   const deleteChat = async (chatId) => {
     if (!confirm("Are you sure you want to delete this chat?")) return;
 
@@ -276,6 +369,7 @@ export default function ChatPage() {
     }
   };
 
+  // Logout
   const logout = () => {
     localStorage.removeItem("token");
     localStorage.removeItem("user");
@@ -285,22 +379,24 @@ export default function ChatPage() {
   return (
     <main className="flex h-screen overflow-hidden bg-slate-950 text-white">
 
-        {sidebarOpen && (
-  <button
-    onClick={() => setSidebarOpen(false)}
-    className="fixed inset-0 z-20 bg-black/60 md:hidden"
-    aria-label="Close sidebar"
-  />
-)}
+      {sidebarOpen && (
+        <button
+          onClick={() => setSidebarOpen(false)}
+          className="fixed inset-0 z-20 bg-black/60 md:hidden"
+          aria-label="Close sidebar"
+        />
+      )}
+
       <aside
-  className={`fixed inset-y-0 left-0 z-30 flex w-72 flex-col border-r border-slate-800 bg-slate-900 p-4 transition-transform duration-300 md:static md:z-auto md:translate-x-0 ${
-    sidebarOpen ? "translate-x-0" : "-translate-x-full"
-  }`}
->
+        className={`fixed inset-y-0 left-0 z-30 flex w-72 flex-col border-r border-slate-800 bg-slate-900 p-4 transition-transform duration-300 md:static md:z-auto md:translate-x-0 ${
+          sidebarOpen ? "translate-x-0" : "-translate-x-full"
+        }`}
+      >
         <div className="mb-8 flex items-center gap-3">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-xl">
             🤖
           </div>
+
           <h1 className="text-xl font-bold">AI Chatbot</h1>
         </div>
 
@@ -362,35 +458,37 @@ export default function ChatPage() {
       </aside>
 
       <section className="flex min-w-0 flex-1 flex-col">
-        
-<header className="flex items-center gap-4 border-b border-slate-800 px-4 py-4 sm:px-6">
-  <button
-    onClick={() => setSidebarOpen(true)}
-    className="rounded-lg border border-slate-700 px-3 py-2 text-xl text-white hover:bg-slate-800 md:hidden"
-    aria-label="Open sidebar"
-  >
-    ☰
-  </button>
 
-  <div>
-    <h2 className="font-semibold">AI Assistant</h2>
-    <p className="text-xs text-slate-400">
-      Your personal AI chatbot
-    </p>
-  </div>
-</header>
+        <header className="flex items-center gap-4 border-b border-slate-800 px-4 py-4 sm:px-6">
+          <button
+            onClick={() => setSidebarOpen(true)}
+            className="rounded-lg border border-slate-700 px-3 py-2 text-xl text-white hover:bg-slate-800 md:hidden"
+            aria-label="Open sidebar"
+          >
+            ☰
+          </button>
 
+          <div>
+            <h2 className="font-semibold">AI Assistant</h2>
+            <p className="text-xs text-slate-400">
+              Your personal AI chatbot
+            </p>
+          </div>
+        </header>
 
         <div className="flex flex-1 flex-col overflow-y-auto px-4 py-6 sm:px-8">
           {messages.length === 0 ? (
             <div className="m-auto max-w-xl text-center">
               <div className="mb-5 text-6xl">🤖</div>
+
               <h2 className="mb-3 text-3xl font-bold">
                 Hello{user?.name ? `, ${user.name}` : ""}!
               </h2>
+
               <p className="text-slate-400">
                 How can I help you today?
               </p>
+
               <p className="mt-2 text-sm text-slate-500">
                 Ask me anything and let&apos;s start a conversation.
               </p>
@@ -412,49 +510,48 @@ export default function ChatPage() {
                     }`}
                   >
                     <div className="prose prose-invert max-w-none prose-pre:overflow-x-auto prose-pre:rounded-xl prose-pre:bg-slate-950 prose-code:text-blue-300 prose-a:text-blue-400 prose-table:block prose-table:overflow-x-auto">
-  <div className="group">
- <div className="mb-2 flex justify-end gap-2">
-  <button
-    onClick={() => copyMessage(item.content)}
-    className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-400 transition hover:border-blue-500 hover:text-blue-400"
-  >
-    📋 Copy
-  </button>
+                      <div className="group">
+                        <div className="mb-2 flex justify-end gap-2">
+                          <button
+                            onClick={() => copyMessage(item.content)}
+                            className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-400 transition hover:border-blue-500 hover:text-blue-400"
+                          >
+                            📋 Copy
+                          </button>
 
-  {item.role === "assistant" && (
-    <button
-      onClick={regenerateResponse}
-      disabled={loading}
-      className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-400 transition hover:border-purple-500 hover:text-purple-400 disabled:opacity-50"
-    >
-      🔄 Regenerate
-    </button>
-  )}
-</div>
+                          {item.role === "assistant" && (
+                            <button
+                              onClick={regenerateResponse}
+                              disabled={loading}
+                              className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs text-slate-400 transition hover:border-purple-500 hover:text-purple-400 disabled:opacity-50"
+                            >
+                              🔄 Regenerate
+                            </button>
+                          )}
+                        </div>
 
-  <ReactMarkdown remarkPlugins={[remarkGfm]}>
-    {item.content}
-  </ReactMarkdown>
-</div>
-</div>
+                        <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                          {item.content}
+                        </ReactMarkdown>
+                      </div>
+                    </div>
                   </div>
                 </div>
               ))}
 
-              
-{loading && (
-  <div className="flex items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900 px-5 py-4">
-    <div className="flex items-center gap-1">
-      <span className="h-2 w-2 animate-bounce rounded-full bg-blue-400"></span>
-      <span className="h-2 w-2 animate-bounce rounded-full bg-blue-400 [animation-delay:150ms]"></span>
-      <span className="h-2 w-2 animate-bounce rounded-full bg-blue-400 [animation-delay:300ms]"></span>
-    </div>
-    <span className="text-sm text-slate-400">
-      AI is thinking...
-    </span>
-  </div>
-)}
+              {loading && (
+                <div className="flex items-center gap-3 rounded-2xl border border-slate-800 bg-slate-900 px-5 py-4">
+                  <div className="flex items-center gap-1">
+                    <span className="h-2 w-2 animate-bounce rounded-full bg-blue-400"></span>
+                    <span className="h-2 w-2 animate-bounce rounded-full bg-blue-400 [animation-delay:150ms]"></span>
+                    <span className="h-2 w-2 animate-bounce rounded-full bg-blue-400 [animation-delay:300ms]"></span>
+                  </div>
 
+                  <span className="text-sm text-slate-400">
+                    AI is thinking...
+                  </span>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -489,4 +586,4 @@ export default function ChatPage() {
       </section>
     </main>
   );
-}
+};
